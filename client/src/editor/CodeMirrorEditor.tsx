@@ -10,8 +10,10 @@ import { settingsAtom } from '../settings/settings-atoms'
  */
 export default function CodeMirrorEditor({
   setContent,
+  workbookCode,
 }: {
   setContent: (_code: string) => void
+  workbookCode?: string
 }) {
   const [code] = useAtom(codeAtom)
   const [settings] = useAtom(settingsAtom)
@@ -19,7 +21,7 @@ export default function CodeMirrorEditor({
   return (
     <CodeMirror
       className="codeview plain"
-      value={code}
+      value={workbookCode ?? code}
       extensions={[EditorView.lineWrapping]}
       height="100%"
       maxHeight="100%"

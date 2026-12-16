@@ -43,6 +43,11 @@ Regarding new features, it's best to write an issue first to discuss them: For e
 - [Server Maintenance](./doc/Maintenance.md): For server maintainers
 - [Troubleshoot](./doc/Troubleshoot.md)
 
+For an opt-in textbook workbook embed, build the client with
+`VITE_WORKBOOK_ORIGINS` set to comma-separated exact HTTP(S) origins, for
+example `https://maokami.github.io` without a path or trailing slash. An empty
+value disables the workbook bridge. Run its tests with `npm run test:workbook`.
+
 ## Credits
 
 Created by Alexander Bentkamp and Jon Eugster.

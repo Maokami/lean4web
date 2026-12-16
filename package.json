@@ -13,6 +13,7 @@
     "start:server": "npm --workspace @leanweb/server run dev",
     "build": "npm run build:projects && npm run build:client",
     "build:client": "npm --workspace @leanweb/client run build",
+    "test:workbook": "node --test client/test/workbook-bridge.test.mjs",
     "build:server": "echo 'deprecated, use build:projects instead' && npm run build:projects",
     "build:projects": "npm --workspace @leanweb/server run build:projects",
     "production": "npm run prod",

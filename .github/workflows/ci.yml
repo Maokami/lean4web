@@ -85,6 +85,9 @@ jobs:
       - name: Build client for production
         run: npm run build:client
 
+      - name: Test workbook messaging
+        run: npm run test:workbook
+
       - name: Run Cypress tests Development (No Video)
         id: cypress_no_video
         run: npm run test:dev
