@@ -17,6 +17,7 @@ import * as Y from 'yjs'
 import { CollabStates } from './api/collab-types'
 import LeanLogo from './assets/logo.svg'
 import { codeAtom } from './editor/code-atoms'
+import { connectWorkbook, workbookConnection } from './editor/workbook-bridge'
 import { NavButton } from './navigation/NavButton'
 import { Menu } from './navigation/Navigation'
 import RotatingGlobe from './navigation/RotatingGlobe'
@@ -37,6 +38,12 @@ import { save } from './utils/SaveToFile'
 import { useEscape } from './hooks/useEscape'
 
 const CodeMirrorEditor = lazy(() => import('./editor/CodeMirrorEditor'))
+const workbook =
+  window.parent !== window &&
+  workbookConnection(
+    new URL(window.location.href),
+    import.meta.env.VITE_WORKBOOK_ORIGINS ?? '',
+  )
 
 export function App() {
   const editorWrapperRef = useRef<HTMLDivElement>(null)
@@ -51,7 +58,9 @@ export function App() {
   const [mobile] = useAtom(mobileAtom)
   const [, setScreenWidth] = useAtom(screenWidthAtom)
   const [project] = useAtom(currentProjectAtom)
+  const projectFolder = project?.folder
   const [code, setCode] = useAtom(codeAtom)
+  const [workbookCode, setWorkbookCode] = useState<string>()
   const [ydoc, setYdoc] = useState(() => new Y.Doc())
   const [provider, setProvider] = useState<WebrtcProvider | null>(null)
   const bindingRef = useRef<MonacoBinding | null>(null)
@@ -77,11 +86,15 @@ export function App() {
   // TODO: It would be nice to integrate Lean into CodeMirror better.
   // first step could be to pass the cursor selection to the underlying monaco editor
   const [codeMirror, setCodeMirror] = useState(false)
+  const showPlain = codeMirror && (!workbook || workbookCode !== undefined)
 
   /** Monaco editor requires the code to be set manually. */
   function setContent(_code: string) {
-    editor?.getModel()?.setValue(_code)
-    setCode(_code)
+    if (workbook && workbookCode === undefined) return
+    const activeModel = editor?.getModel()
+    if (activeModel && activeModel.getValue() !== _code)
+      activeModel.setValue(_code)
+    if (!workbook) setCode(_code)
   }
 
   // save the screen width in jotai
@@ -242,13 +255,19 @@ export function App() {
         'lean4.input.leader': settings.abbreviationCharacter,
       },
     }
-    setOptions(_options)
+    // A preference update from another tab must not replace a managed model
+    // that may still contain unsaved work.
+    setOptions((previous) =>
+      workbook && previous.websocket.url === socketUrl ? previous : _options,
+    )
   }, [editorRef, project, settings])
 
   // Setting up the editor and infoview
   useEffect(() => {
-    if (!project) return
+    if (!projectFolder || !options.websocket.url) return
     console.debug('[Lean4web] Restarting editor')
+    let cancelled = false
+    let disconnectWorkbook: (() => void) | undefined
     var _leanMonaco = new LeanMonaco()
     var leanMonacoEditor = new LeanMonacoEditor()
 
@@ -257,9 +276,14 @@ export function App() {
       await _leanMonaco.start(options)
       await leanMonacoEditor.start(
         editorRef.current!,
-        path.join(project.folder, `${project.folder}.lean`),
-        code ?? '',
+        path.join(projectFolder, `${projectFolder}.lean`),
+        workbook ? '' : (code ?? ''),
       )
+      if (cancelled) {
+        leanMonacoEditor.dispose()
+        _leanMonaco.dispose()
+        return
+      }
 
       setEditor(leanMonacoEditor.editor)
       setLeanMonaco(_leanMonaco)
@@ -274,8 +298,13 @@ export function App() {
           label: "Paste: open 'Plain Editor' for editing on mobile",
           // keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KEY_V],
           contextMenuGroupId: '9_cutcopypaste',
-          run: (_editor) => {
-            setCodeMirror(true)
+          run: (activeEditor) => {
+            if (
+              !workbook ||
+              !activeEditor.getOption(monaco.editor.EditorOption.readOnly)
+            ) {
+              setCodeMirror(true)
+            }
           },
         })
       }
@@ -339,24 +368,36 @@ export function App() {
       }
 
       // Keeping the `code` state up-to-date with the changes in the editor
-      leanMonacoEditor.editor?.onDidChangeModelContent(() => {
-        const val = leanMonacoEditor.editor?.getModel()?.getValue()
-        if (val) {
-          setCode(val)
-        }
-      })
+      const instance = leanMonacoEditor.editor
+      if (workbook && instance) {
+        setWorkbookCode(undefined)
+        instance.updateOptions({ readOnly: true })
+        disconnectWorkbook = connectWorkbook(
+          workbook,
+          instance,
+          projectFolder,
+          setWorkbookCode,
+        )
+      } else {
+        instance?.onDidChangeModelContent(() => {
+          const val = instance.getModel()?.getValue()
+          if (val) setCode(val)
+        })
+      }
     })()
     return () => {
+      cancelled = true
+      disconnectWorkbook?.()
       leanMonacoEditor.dispose()
       _leanMonaco.dispose()
     }
     // a change to `code` must not restart the editor
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [infoviewRef, editorRef, options, project, settings])
+  }, [infoviewRef, editorRef, options, projectFolder])
 
   /** Set editor content to the code loaded from the URL */
   useEffect(() => {
-    if (importedCode && model) model.setValue(importedCode)
+    if (!workbook && importedCode && model) model.setValue(importedCode)
   }, [importedCode, model])
 
   // Disable monaco context menu outside the editor
@@ -386,13 +427,13 @@ export function App() {
       if (
         (event.ctrlKey || event.metaKey) &&
         event.key.toLowerCase() === 's' &&
-        code !== undefined
+        (workbook ? workbookCode : code) !== undefined
       ) {
         event.preventDefault()
-        save(code, project?.folder)
+        save((workbook ? workbookCode : code)!, project?.folder)
       }
     },
-    [code, project],
+    [code, project, workbookCode],
   )
 
   useEffect(() => {
@@ -520,16 +561,35 @@ export function App() {
             }}
           />
         )}
-        <Menu
-          firstItemRef={firstItemRef}
-          setContent={setContent}
-          restart={() => {
-            leanMonaco?.restart()
-          }}
-          codeMirror={codeMirror}
-          setCodeMirror={setCodeMirror}
-          handleJoinCollab={handleJoinCollab}
-        />
+        {workbook ? (
+          <>
+            <button
+              type="button"
+              disabled={workbookCode === undefined}
+              onClick={() => save(workbookCode!, project?.folder)}
+            >
+              Download .lean
+            </button>
+            <button
+              type="button"
+              disabled={workbookCode === undefined}
+              onClick={() => setCodeMirror(!codeMirror)}
+            >
+              {codeMirror ? 'Lean editor' : 'Plain editor'}
+            </button>
+          </>
+        ) : (
+          <Menu
+            firstItemRef={firstItemRef}
+            setContent={setContent}
+            restart={() => {
+              leanMonaco?.restart()
+            }}
+            codeMirror={codeMirror}
+            setCodeMirror={setCodeMirror}
+            handleJoinCollab={handleJoinCollab}
+          />
+        )}
       </nav>
       <Split
         className={`editor ${dragging ? 'dragging' : ''}`}
@@ -560,14 +620,17 @@ export function App() {
           className="codeview-wrapper"
           style={mobile ? { width: '100%' } : { height: '100%' }}
         >
-          {codeMirror && (
+          {showPlain && (
             <Suspense fallback={<div>Loading editor…</div>}>
-              <CodeMirrorEditor setContent={setContent} />
+              <CodeMirrorEditor
+                setContent={setContent}
+                workbookCode={workbookCode}
+              />
             </Suspense>
           )}
           <div
             ref={editorRef}
-            className={`codeview${codeMirror ? ' hidden' : ''}`}
+            className={`codeview${showPlain ? ' hidden' : ''}`}
           />
         </div>
         <div
@@ -575,7 +638,7 @@ export function App() {
           className="vscode-light infoview"
           style={mobile ? { width: '100%' } : { height: '100%' }}
         >
-          <p className={`editor-support-warning${codeMirror ? '' : ' hidden'}`}>
+          <p className={`editor-support-warning${showPlain ? '' : ' hidden'}`}>
             You are in the plain text editor
             <br />
             <br />
