@@ -37,7 +37,9 @@ describe('The Settings can be changed for', () => {
   it('switching themes', () => {
     cy.visit('/')
     cy.iframe().contains('All Messages').should('exist')
-    cy.get('.monaco-editor')
+    const editorBackground = '.codeview .monaco-editor-background'
+    cy.get(editorBackground)
+      .first()
       .should('exist')
       .invoke('css', 'background-color')
       .then((oldBg) => {
@@ -50,7 +52,8 @@ describe('The Settings can be changed for', () => {
             cy.get('select#theme').select(lastVal!)
           })
         cy.get('input#saveSettings').click()
-        cy.get('.monaco-editor')
+        cy.get(editorBackground)
+          .first()
           .invoke('css', 'background-color')
           .should('not.eq', oldBg)
       })
