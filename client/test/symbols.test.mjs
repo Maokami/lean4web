@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { inCode } from '../src/editor/symbol-context.ts'
 import {
   searchSymbols,
   qwerty,
@@ -67,4 +68,25 @@ test('meaning, shortcut, ASCII and case-sensitive searches', () => {
     lub: '⊔',
   }))
     assert.equal(searchSymbols(term)[0]?.glyph, glyph, term)
+})
+
+test('Lean raw strings close only with their matching quote and hashes', () => {
+  for (const [opening, inside, closing] of [
+    ['r"', 'x\\', '"'],
+    ['r#"', 'x" ₩to ', '"#'],
+    ['r##"', 'x"#\n\\to ', '"##'],
+    ['r###"', 'x"## /- --\n', '"###'],
+  ]) {
+    const source = '#eval ' + opening + inside
+    assert.equal(inCode(source), false, source)
+    assert.equal(inCode(source + closing + ' '), true, source + closing)
+  }
+  assert.equal(inCode('r"'), false)
+  assert.equal(inCode('identifier"escaped\\" ₩to '), false)
+  assert.equal(inCode('identifier"escaped\\" ₩to " '), true)
+  assert.equal(inCode(`'"' `), true)
+  assert.equal(inCode('/- /- r#" -/ '), false)
+  assert.equal(inCode('/- /- r#" -/ -/ '), true)
+  assert.equal(inCode('-- r#" ₩to'), false)
+  assert.equal(inCode('-- r#"\n'), true)
 })

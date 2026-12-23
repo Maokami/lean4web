@@ -20,7 +20,10 @@ export type SymbolEntry = {
 // A $CURSOR marker follows Lean's convention for paired delimiters.
 const provider = new AbbreviationProvider({
   abbreviationCharacter: '\\',
-  customTranslations: { '<<>>': '⟪$CURSOR⟫' },
+  customTranslations: {
+    '<<>>': '⟪$CURSOR⟫',
+    llbracket: '⟦$CURSOR⟧',
+  },
   eagerReplacementEnabled: false,
 })
 const shortcuts = new Map(Object.entries(provider.getSymbolsByAbbreviation()))

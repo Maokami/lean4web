@@ -28,6 +28,9 @@ function Guide() {
         <code>₩to</code> · <code>\ㅅㅐ</code> → <b>→</b>
       </p>
       <p>
+        <code>\[[</code> · <code>\llbracket</code> + <kbd>Tab</kbd> → <b>⟦⟧</b>
+      </p>
+      <p>
         {label(
           '텍스트를 선택하고 괄호를 누르면 선택 영역을 감쌉니다.',
           'Select text and click a bracket pair to wrap it.',

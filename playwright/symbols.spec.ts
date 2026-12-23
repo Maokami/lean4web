@@ -3,12 +3,20 @@ import { test, expect, type Page, type FrameLocator } from '@playwright/test'
 const origin = 'https://maokami.github.io'
 const token = '0123456789abcdef'.repeat(2)
 
-async function workbook(page: Page, baseURL: string, width = 1440) {
+async function workbook(
+  page: Page,
+  baseURL: string,
+  width = 1440,
+  leader = '\\',
+  source = '',
+) {
   await page.context().grantPermissions(['local-network-access'], { origin })
   await page.setViewportSize({ width, height: 800 })
   const url =
     baseURL +
-    '/?lang=ko&theme=dark&workbookParent=' +
+    '/?lang=ko&theme=dark&abbreviationCharacter=' +
+    encodeURIComponent(leader) +
+    '&workbookParent=' +
     encodeURIComponent(origin) +
     '&workbookToken=' +
     token +
@@ -23,7 +31,7 @@ async function workbook(page: Page, baseURL: string, width = 1440) {
         const d=e.data
         if(e.origin!=='${baseURL}'||d.token!=='${token}'||d.workbook!==1)return
         messages.push(d)
-        if(d.type==='ready') e.source.postMessage({...d,type:'init',source:'',operation:1,sequence:0},e.origin)
+        if(d.type==='ready') e.source.postMessage({...d,type:'init',source:${JSON.stringify(source)},operation:1,sequence:0},e.origin)
         if(d.type==='draft') e.source.postMessage({...d,type:'ack'},e.origin)
       })
     </script><iframe src="${url}"></iframe>`,
@@ -31,6 +39,17 @@ async function workbook(page: Page, baseURL: string, width = 1440) {
   )
   await page.goto(origin + '/book')
   const frame = page.frameLocator('iframe')
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() =>
+          (window as any).messages?.some(
+            (event: any) => event.type === 'applied' && event.operation === 1,
+          ),
+        ),
+      { timeout: 30000 },
+    )
+    .toBe(true)
   await expect(frame.locator('.symbol-bar')).toBeVisible()
   return frame
 }
@@ -139,11 +158,24 @@ test('390px Korean workbook search, scrolling and plain editor', async ({
   await frame.getByText('Plain editor').click()
   await expect(frame.locator('.cm-content')).toContainText(source)
   await frame.getByText('Lean editor').click()
+  await expect(frame.locator('.view-lines')).toHaveText(source)
   await layout(frame)
   await frame.getByRole('combobox', { name: '분류' }).selectOption('2')
-  await page.keyboard.press('Control+;')
-  await search.press('Escape')
+  await page.context().grantPermissions(['clipboard-read'], { origin })
+  const editor = frame.locator('.codeview .monaco-editor')
+  await editor.locator('.view-lines').click()
+  await expect(editor.locator(':focus')).toHaveCount(1)
   await page.keyboard.press('Control+a')
+  await page.keyboard.press('Control+c')
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(source)
+  expect(
+    await page.evaluate(
+      async () => (await navigator.clipboard.readText()).length,
+    ),
+  ).toBeGreaterThan(0)
+  await expect(editor.locator(':focus')).toHaveCount(1)
   await chip(frame, '⟪⟫').click()
   await draft(page, '⟪' + source + '⟫')
 })
@@ -157,13 +189,13 @@ test('single replacement for Latin, won and Korean input, IME and cancellation',
   await frame.locator('.view-lines').click()
   for (const [input, key, expected] of [
     ['\\to', 'Tab', '→'],
-    ['₩to', 'Enter', '→'],
+    ['₩to', 'Tab', '→'],
     ['\\ㅅㅐ', 'click', '→'],
     ['₩ㄹㅐㄱ미ㅣ', 'Tab', '∀'],
-    ['\\forall', 'Enter', '∀'],
+    ['\\forall', 'Tab', '∀'],
     ['\\and', 'Space', '∧ '],
     ['\\ㄷㅌㅑㄴㅅㄴ', 'Tab', '∃'],
-    ['\\ㅡㅁㅔㄴㅅㅐ', 'Enter', '↦'],
+    ['\\ㅡㅁㅔㄴㅅㅐ', 'Tab', '↦'],
     ['\\ㅣ므ㅠㅇㅁ', 'Tab', 'λ'],
     ['\\무ㅇ', 'Tab', '∧'],
     ['\\ㅐㄱ', 'Tab', '∨'],
@@ -216,8 +248,9 @@ test('Chromium composes Korean syllables without modifying the active compositio
   await expect(
     page.locator('.symbol-suggestions button').first(),
   ).toContainText('\\to')
+  await page.locator('.symbol-suggestions button').first().click()
+  await expect(page.locator('.view-line').first()).toHaveText('₩새')
   await session.send('Input.insertText', { text: '새' })
-  await page.keyboard.press('Tab')
   await expect(page.locator('.view-line').first()).toHaveText('→')
 })
 
@@ -241,4 +274,121 @@ test('standalone English editor, light theme, Lean diagnostics and InfoView', as
   await page.keyboard.type('\\Omega = \\sum')
   await expect(page.locator('.view-lines')).toContainText('Ω = ∑')
   await expect(page.locator('.squiggly-error').first()).toBeVisible()
+})
+
+test('eager shortcut waits for Chromium to commit the composition', async ({
+  page,
+}) => {
+  await page.goto('/#project=Stable')
+  await page.locator('.view-lines').click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('₩')
+  const session = await page.context().newCDPSession(page)
+  await session.send('Input.imeSetComposition', {
+    text: '게',
+    selectionStart: 1,
+    selectionEnd: 1,
+  })
+  await expect(
+    page.locator('.symbol-suggestions button').first(),
+  ).toContainText('→ₚ')
+  await expect(page.locator('.view-line').first()).toHaveText('₩게')
+  await session.send('Input.insertText', { text: '게' })
+  await expect(page.locator('.view-line').first()).toHaveText('→ₚ')
+})
+
+test('physical bracket keys replace Monaco auto-closes and preserve the inner cursor', async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await workbook(page, baseURL!)
+  await frame.locator('.view-lines').click()
+  await page.keyboard.press('Backslash')
+  await draft(page, '\\')
+  await page.keyboard.press('BracketLeft')
+  await draft(page, '\\[]')
+  await page.keyboard.press('BracketLeft')
+  await draft(page, '⟦⟧')
+  await page.keyboard.press('e')
+  await draft(page, '⟦e⟧')
+  await page.keyboard.press('Control+z')
+  await draft(page, '⟦⟧')
+  await page.keyboard.press('Control+z')
+  await draft(page, '\\[[]]')
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('\\llbracket')
+  await page.keyboard.press('Tab')
+  await draft(page, '⟦⟧')
+})
+
+for (const [hashes, opening, shortcut, closing] of [
+  [1, '#eval r#"x" ', '₩to', '"#'],
+  [0, '#eval r"x ', '₩to', '"'],
+  [2, '#eval r##"x"#\n', '\\to', '"##'],
+] as const) {
+  test(`raw string with ${hashes} hashes keeps the abbreviation literal`, async ({
+    page,
+    baseURL,
+  }) => {
+    const frame = await workbook(page, baseURL!, 1440, '\\', opening + closing)
+    await frame.locator('.view-lines').click()
+    await page.keyboard.press('Control+End')
+    for (const _ of closing) await page.keyboard.press('ArrowLeft')
+    await page.keyboard.type(shortcut)
+    await expect(frame.locator('.symbol-suggestions')).toBeHidden()
+    await page.keyboard.press('Space')
+    await draft(page, opening + shortcut + ' ' + closing)
+  })
+}
+
+test('unselected Enter and terminating punctuation retain the base Lean results', async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await workbook(page, baseURL!)
+  await frame.locator('.view-lines').click()
+  await page.keyboard.type('\\to')
+  await page.keyboard.press('Enter')
+  await draft(page, '→\n')
+  await expect(frame.locator('.view-line')).toHaveCount(2)
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('\\to?')
+  await draft(page, '→?')
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('\\toa')
+  await draft(page, '→ₐ')
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('\\to(')
+  await page.keyboard.press('x')
+  await draft(page, '→(x)')
+  await page.keyboard.press('Control+a')
+  await page.keyboard.press('Backslash')
+  await page.keyboard.press('Tab')
+  await draft(page, '→')
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('\\for')
+  const menu = frame.locator('.symbol-suggestions')
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('ArrowDown')
+  const choice = await menu.locator('[aria-selected="true"] b').textContent()
+  await page.keyboard.press('Enter')
+  await draft(page, choice!)
+  await expect(frame.locator('.view-line')).toHaveCount(1)
+})
+
+test('an explicit leader replaces the default backslash and won leaders', async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await workbook(page, baseURL!, 1440, '$')
+  await frame.locator('.view-lines').click()
+  await page.keyboard.type('$tau)')
+  await draft(page, 'τ)')
+  for (const input of ['\\to', '₩to']) {
+    await page.keyboard.press('Control+a')
+    await page.keyboard.type(input)
+    await expect(frame.locator('.symbol-suggestions')).toBeHidden()
+    await page.keyboard.press('Space')
+    await draft(page, input + ' ')
+  }
 })

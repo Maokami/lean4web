@@ -1,4 +1,5 @@
 import * as monaco from 'monaco-editor'
+import { inCode } from './symbol-context'
 import { candidates, expansion, qwerty, type SymbolEntry } from './symbols'
 
 type Editor = monaco.editor.IStandaloneCodeEditor
@@ -31,36 +32,6 @@ export function insertSymbol(
   editor.revealPositionInCenterIfOutsideViewport(editor.getPosition()!)
 }
 
-// Scan only when a leader starts a shortcut. Comments can nest and both
-// comments and strings may span lines.
-function inCode(model: monaco.editor.ITextModel, start: monaco.Position) {
-  const before = model.getValueInRange(
-    new monaco.Range(1, 1, start.lineNumber, start.column),
-  )
-  let depth = 0
-  let quoted = false
-  for (let i = 0; i < before.length; i++) {
-    const pair = before.slice(i, i + 2)
-    if (quoted) {
-      if (before[i] === '\\') i++
-      else if (before[i] === '"') quoted = false
-    } else if (pair === '/-') {
-      depth++
-      i++
-    } else if (depth && pair === '-/') {
-      depth--
-      i++
-    } else if (!depth) {
-      if (pair === '--') {
-        i = before.indexOf('\n', i)
-        if (i < 0) return false
-      } else if (before.startsWith("'\"'", i)) i += 2
-      else if (before[i] === '"') quoted = true
-    }
-  }
-  return !quoted && !depth
-}
-
 export function installSymbolInput(
   editor: Editor,
   leader: string,
@@ -72,12 +43,15 @@ export function installSymbolInput(
   menu.setAttribute('role', 'listbox')
   menu.setAttribute('aria-label', ko ? '기호 후보' : 'Symbol suggestions')
   let composing = false
+  let pendingAccept: { entry: SymbolEntry; start: monaco.Position } | undefined
   let active:
     | {
         range: monaco.Range
         entries: SymbolEntry[]
         prefix: string
         index: number
+        navigated: boolean
+        autoClose: string
       }
     | undefined
   const widget: monaco.editor.IContentWidget = {
@@ -104,8 +78,13 @@ export function installSymbolInput(
   function accept(index: number, suffix = '') {
     if (!active) return
     const { range, entries } = active
+    const entry = entries[index]
+    if (composing) {
+      pendingAccept = { entry, start: range.getStartPosition() }
+      return
+    }
     close()
-    insertSymbol(editor, entries[index], range, suffix)
+    insertSymbol(editor, entry, range, suffix)
   }
   function draw() {
     if (!active) return
@@ -119,8 +98,9 @@ export function installSymbolInput(
         const symbol = document.createElement('b')
         symbol.textContent = entry.glyph
         const key = document.createElement('kbd')
-        key.textContent = '\\' + entry.key
+        key.textContent = (leader || '\\') + entry.key
         button.append(symbol, key, ko ? entry.ko : entry.en)
+        button.onmousedown = (event) => event.preventDefault()
         button.onclick = () => accept(i)
         return button
       }),
@@ -128,8 +108,8 @@ export function installSymbolInput(
     menu.scrollTop = 0
     editor.layoutContentWidget(widget)
   }
-  const leaders = ['\\', '₩', leader].filter(Boolean)
-  function update(typed: string) {
+  const leaders = leader === '\\' ? ['\\', '₩'] : [leader].filter(Boolean)
+  function update(typed: string, autoClose = '', committed = false) {
     const selection = editor.getSelection()
     const model = editor.getModel()
     if (
@@ -143,32 +123,68 @@ export function installSymbolInput(
     const line = model.getLineContent(lineNumber).slice(0, column - 1)
     const at = Math.max(...leaders.map((l) => line.lastIndexOf(l)))
     if (at < 0 || column - at > 50) return close()
-    if (at > 0 && leaders.includes(line[at - 1])) return close()
+    const matchedLeader = leaders.find((value) => line.startsWith(value, at))!
+    if (leaders.some((value) => line.slice(0, at).endsWith(value)))
+      return close()
     const range = new monaco.Range(lineNumber, at + 1, lineNumber, column)
+    const start = range.getStartPosition()
     if (
-      !active?.range.getStartPosition().equals(range.getStartPosition()) &&
-      !inCode(model, range.getStartPosition())
+      !active?.range.getStartPosition().equals(start) &&
+      !inCode(model.getValueInRange(new monaco.Range(1, 1, lineNumber, at + 1)))
     )
       return close()
-    const prefix = qwerty(line.slice(at + 1))
-    const entries = candidates(prefix)
-    // A delimiter completes an exact shortcut, including punctuation typed
-    // without an intervening space (e.g. \tau)).
-    if (!entries.length) {
+    if (committed && pendingAccept?.start.equals(start)) {
+      const { entry } = pendingAccept
+      close()
+      return insertSymbol(editor, entry, range)
+    }
+    const shortcut = line.slice(at + matchedLeader.length)
+    const prefix = qwerty(shortcut)
+    if (!composing && autoClose) {
+      const paired = prefix + autoClose
+      const pair = candidates(paired).find((entry) => entry.key === paired)
+      // An ASCII pair such as [] can still become a longer shortcut.
       if (
-        !composing &&
-        typed.length === 1 &&
-        /[\s,.;:(){}+=*/\]-]/.test(typed)
+        pair &&
+        pair.glyph !== paired &&
+        expansion(pair).includes('$CURSOR')
       ) {
-        const previous = candidates(prefix.slice(0, -1))[0]
-        if (previous && previous.key === prefix.slice(0, -1)) {
+        close()
+        return insertSymbol(
+          editor,
+          pair,
+          new monaco.Range(
+            lineNumber,
+            at + 1,
+            lineNumber,
+            column + autoClose.length,
+          ),
+        )
+      }
+    }
+    const entries = candidates(prefix)
+    if (!entries.length) {
+      // A key that cannot extend an exact shortcut terminates it.
+      if (!composing && typed.length === 1 && shortcut.endsWith(typed)) {
+        const previous = qwerty(shortcut.slice(0, -1))
+        const exact = candidates(previous).find(
+          (entry) => entry.key === previous,
+        )
+        if (exact) {
           close()
-          insertSymbol(editor, previous, range, typed)
+          return insertSymbol(editor, exact, range, typed)
         }
       }
       return close()
     }
-    active = { range, prefix, entries: entries.slice(0, 8), index: 0 }
+    active = {
+      range,
+      prefix,
+      entries: entries.slice(0, 8),
+      index: 0,
+      navigated: false,
+      autoClose,
+    }
     // Keep Lean's eager expansion for unambiguous non-palette shortcuts.
     if (
       !composing &&
@@ -193,14 +209,20 @@ export function installSymbolInput(
     const { key } = event
     if (!['Escape', 'Tab', 'Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(key))
       return
-    if (!active.prefix && ['Tab', 'Enter', ' '].includes(key)) {
+    if (!active.prefix && key === ' ' && !active.navigated) {
       close()
+      return
+    }
+    if (key === 'Enter' && !active.navigated) {
+      if (active.entries[0].key === active.prefix) accept(0)
+      else close()
       return
     }
     event.preventDefault()
     event.stopImmediatePropagation()
     if (key === 'Escape') close()
     else if (key === 'ArrowDown' || key === 'ArrowUp') {
+      active.navigated = true
       const length = active.entries.length
       active.index =
         (active.index + length + (key === 'ArrowDown' ? 1 : -1)) % length
@@ -214,11 +236,18 @@ export function installSymbolInput(
   root.addEventListener('keydown', keydown, true)
   const disposables = [
     editor.onDidCompositionStart(() => {
+      pendingAccept = undefined
       composing = true
     }),
     editor.onDidCompositionEnd(() => {
       composing = false
-      if (active) update('')
+      const model = editor.getModel()
+      queueMicrotask(() => {
+        if (!composing && editor.getModel() === model) {
+          if (active || pendingAccept) update('', '', true)
+          pendingAccept = undefined
+        }
+      })
     }),
     editor.onDidChangeModelContent((event) => {
       const model = editor.getModel()
@@ -239,13 +268,38 @@ export function installSymbolInput(
           event.versionId !== model.getVersionId()
         )
           return
-        const end = model.getPositionAt(change.rangeOffset + change.text.length)
-        if (editor.getPosition()?.equals(end)) update(change.text)
-        else close()
+        const position = editor.getPosition()
+        if (!position) return close()
+        const offset = model.getOffsetAt(position)
+        const end = change.rangeOffset + change.text.length
+        if (offset < change.rangeOffset || offset > end) return close()
+        const typed = change.text.slice(0, offset - change.rangeOffset)
+        const insertedClose = change.text.slice(typed.length)
+        // Only consume closers generated by typing an opening bracket.
+        if (
+          insertedClose &&
+          !(
+            (typed === '[' && insertedClose === ']') ||
+            (typed === '<' && insertedClose === '>') ||
+            (typed === '(' && insertedClose === ')') ||
+            (typed === '{' && insertedClose === '}')
+          )
+        )
+          return close()
+        const previousClose = active?.range
+          .getEndPosition()
+          .equals(monaco.Range.lift(change.range).getStartPosition())
+          ? active.autoClose
+          : ''
+        update(typed, insertedClose + previousClose)
       })
     }),
     editor.onDidBlurEditorText(close),
-    editor.onDidChangeModel(close),
+    editor.onDidChangeModel(() => {
+      pendingAccept = undefined
+      composing = false
+      close()
+    }),
     editor.onDidChangeCursorSelection((event) => {
       if (composing || event.reason === monaco.editor.CursorChangeReason.NotSet)
         return
