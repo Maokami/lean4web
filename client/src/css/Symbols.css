@@ -1,0 +1,163 @@
+.symbol-bar,
+.symbol-suggestions,
+.symbol-guide {
+  box-sizing: border-box;
+  background: var(--vscode-editorWidget-background);
+  color: var(--vscode-editor-foreground);
+  font:
+    13px/1.4 system-ui,
+    sans-serif;
+}
+.symbol-bar {
+  /* Monaco scopes theme variables to the editor, below this toolbar. */
+  --vscode-editorWidget-background: light-dark(#f3f5f8, #252526);
+  --vscode-editorWidget-border: light-dark(#caced6, #515153);
+  --vscode-editor-foreground: light-dark(#222933, #eee);
+  --vscode-editor-background: light-dark(white, #343436);
+  --vscode-input-background: var(--vscode-editor-background);
+  --vscode-input-foreground: var(--vscode-editor-foreground);
+  --vscode-focusBorder: light-dark(#005bac, #8ac8ff);
+  --vscode-list-hoverBackground: light-dark(#d9eaff, #474e58);
+  --vscode-list-activeSelectionBackground: light-dark(#165b9e, #145d94);
+  --vscode-list-activeSelectionForeground: white;
+  --vscode-widget-shadow: #0004;
+  flex: none;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--vscode-editorWidget-border);
+  white-space: nowrap;
+}
+.symbol-bar :is(button, summary, input, select),
+.symbol-suggestions button {
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  min-height: 30px;
+  padding: 3px 7px;
+}
+.symbol-bar :is(select, input, summary) {
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border-color: var(--vscode-editorWidget-border);
+}
+.symbol-bar input {
+  width: 10rem;
+  cursor: text;
+}
+.symbol-bar select {
+  width: 10rem;
+}
+.symbol-bar summary {
+  list-style: none;
+  text-align: center;
+  width: 30px;
+}
+.symbol-bar :focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+.symbol-bar :is(button, summary):hover,
+.symbol-suggestions button:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+.symbol-bar .symbol-toggle,
+.symbol-suggestions button[aria-selected='true'] {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+.symbol-bar .symbol-toggle:hover {
+  background: #0967bd;
+}
+.symbol-bar .symbol-toggle:focus-visible {
+  outline-color: white;
+  outline-offset: -3px;
+}
+.symbol-chips {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.symbol-chips button {
+  font:
+    18px JuliaMono,
+    monospace;
+  min-width: 34px;
+  flex: none;
+  background: var(--vscode-editor-background);
+}
+.symbol-chips kbd {
+  margin-left: 6px;
+  font-size: 12px;
+}
+.symbol-bar details {
+  position: relative;
+}
+.symbol-guide,
+.symbol-suggestions {
+  border: 1px solid var(--vscode-editorWidget-border);
+  box-shadow: 0 5px 18px var(--vscode-widget-shadow);
+  border-radius: 6px;
+  overflow: auto;
+}
+.symbol-guide {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + 6px);
+  right: 0;
+  width: min(360px, 95vw);
+  white-space: normal;
+  padding: 14px;
+  max-height: 65vh;
+}
+.symbol-guide table {
+  text-align: left;
+  width: 100%;
+  line-height: 1.6;
+}
+.symbol-guide td {
+  vertical-align: top;
+  font-family: JuliaMono, monospace;
+}
+.symbol-suggestions {
+  width: min(290px, 80vw);
+  max-height: min(190px, 29vh);
+  padding: 3px;
+}
+.symbol-suggestions button {
+  display: grid;
+  grid-template-columns: 40px 40% auto;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.symbol-suggestions b {
+  font:
+    17px JuliaMono,
+    monospace;
+}
+@media (max-width: 740px) {
+  .symbol-bar {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .symbol-bar select,
+  .symbol-bar input {
+    flex: 1;
+    min-width: 0;
+  }
+  .symbol-chips {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
