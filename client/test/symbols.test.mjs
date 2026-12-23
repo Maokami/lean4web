@@ -7,6 +7,7 @@ import {
   candidates,
   categories,
   expansion,
+  shortcutLeaderAt,
   replacementAtLeader,
 } from '../src/editor/symbols.ts'
 
@@ -169,4 +170,24 @@ test('a leader boundary preserves incomplete shortcuts and the literal backslash
   const literal = replacementAtLeader('\\', '\\', leaders)
   assert.equal(literal?.entry.glyph, '\\')
   assert.equal(literal?.suffix, '')
+})
+
+test('leader detection only considers new input or a continuing shortcut', () => {
+  const defaults = ['\\', '₩']
+  for (const [line, leaders, typedFrom, continuingAt, expected] of [
+    ['₩to', defaults, 1, undefined, -1],
+    ['\\to', defaults, 1, undefined, -1],
+    ['$to', ['$'], 1, undefined, -1],
+    ['₩to', defaults, 1, 0, 0],
+    ['→\\alpha', defaults, 2, 1, 1],
+    ['₩\\', defaults, 1, undefined, 1],
+    ['₩a', defaults, 1, 1, -1],
+    ['x', defaults, 0, undefined, -1],
+  ]) {
+    assert.equal(
+      shortcutLeaderAt(line, leaders, typedFrom, continuingAt),
+      expected,
+      line,
+    )
+  }
 })

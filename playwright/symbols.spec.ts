@@ -475,6 +475,93 @@ test('a second backslash expands the literal backslash shortcut', async ({
   await draft(page, '\\x')
 })
 
+test('eager won output leaves Tab and following Latin text literal', async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await workbook(page, baseURL!)
+  await frame.locator('.view-lines').click()
+  const menu = frame.locator('.symbol-suggestions')
+  await page.keyboard.press('Backslash')
+  await page.keyboard.type('won')
+  await draft(page, '₩')
+  await expect(menu).toBeHidden()
+  await page.keyboard.press('Tab')
+  await expect(frame.locator('.view-line').first()).toHaveText(/^₩\s*$/)
+
+  await page.keyboard.press('Control+a')
+  await page.keyboard.press('Backslash')
+  await page.keyboard.type('wonto ')
+  await draft(page, '₩to ')
+  await expect(menu).toBeHidden()
+})
+
+test('literal backslash allows plain text and a freshly typed shortcut', async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await workbook(page, baseURL!)
+  await frame.locator('.view-lines').click()
+  const menu = frame.locator('.symbol-suggestions')
+  for (const suffix of ['to ', ' 100', '\\to ']) {
+    await page.keyboard.press('Control+a')
+    await page.keyboard.press('Backslash')
+    await page.keyboard.press('Backslash')
+    await expect(menu).toBeHidden()
+    for (const key of suffix)
+      await page.keyboard.press(
+        key === '\\' ? 'Backslash' : key === ' ' ? 'Space' : key,
+      )
+    await draft(page, suffix === '\\to ' ? '\\→ ' : '\\' + suffix)
+    await expect(menu).toBeHidden()
+  }
+})
+
+test('editing near a confirmed leader keeps it literal across cursor and line changes', async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await workbook(page, baseURL!)
+  await frame.locator('.view-lines').click()
+  await page.keyboard.press('Backslash')
+  await page.keyboard.type('wonx')
+  await draft(page, '₩x')
+  await page.keyboard.press('Home')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Delete')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Backspace')
+  await page.keyboard.type('to ')
+  await draft(page, '₩to ')
+  await expect(frame.locator('.symbol-suggestions')).toBeHidden()
+
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('₩to ')
+  await draft(page, '→ ')
+})
+
+test('palette and popup outputs matching the configured leader stay literal', async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await workbook(page, baseURL!, 1440, '→')
+  const menu = frame.locator('.symbol-suggestions')
+  await frame.locator('.view-lines').click()
+  await chip(frame, '→').click()
+  await draft(page, '→')
+  await expect(menu).toBeHidden()
+  await page.keyboard.type('to ')
+  await draft(page, '→to ')
+
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('→to')
+  await menu.getByRole('option').first().click()
+  await draft(page, '→')
+  await expect(menu).toBeHidden()
+  await page.keyboard.type('to ')
+  await draft(page, '→to ')
+})
+
 test('committed Korean composition can precede an adjacent shortcut', async ({
   page,
   baseURL,

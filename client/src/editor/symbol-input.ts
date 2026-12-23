@@ -5,10 +5,13 @@ import {
   expansion,
   qwerty,
   replacementAtLeader,
+  shortcutLeaderAt,
   type SymbolEntry,
 } from './symbols'
 
 type Editor = monaco.editor.IStandaloneCodeEditor
+
+const insertingSymbol = new WeakSet<Editor>()
 
 export function insertSymbol(
   editor: Editor,
@@ -28,11 +31,17 @@ export function insertSymbol(
     model.getOffsetAt(range.getStartPosition()) +
     (right !== undefined && !inside && !suffix ? left.length : text.length)
   editor.pushUndoStop()
-  editor.executeEdits(
-    'lean.symbol',
-    [{ range, text, forceMoveMarkers: true }],
-    () => [monaco.Selection.fromPositions(model.getPositionAt(offset))],
-  )
+  // Model listeners run synchronously during executeEdits.
+  insertingSymbol.add(editor)
+  try {
+    editor.executeEdits(
+      'lean.symbol',
+      [{ range, text, forceMoveMarkers: true }],
+      () => [monaco.Selection.fromPositions(model.getPositionAt(offset))],
+    )
+  } finally {
+    insertingSymbol.delete(editor)
+  }
   editor.pushUndoStop()
   editor.focus()
   editor.revealPositionInCenterIfOutsideViewport(editor.getPosition()!)
@@ -49,7 +58,6 @@ export function installSymbolInput(
   menu.setAttribute('role', 'listbox')
   menu.setAttribute('aria-label', ko ? '기호 후보' : 'Symbol suggestions')
   let composing = false
-  let replacingAtLeader = false
   let pendingAccept: { entry: SymbolEntry; start: monaco.Position } | undefined
   let active:
     | {
@@ -135,7 +143,21 @@ export function installSymbolInput(
     const { lineNumber, column } = selection.getPosition()
     const fullLine = model.getLineContent(lineNumber)
     const line = fullLine.slice(0, column - 1)
-    const at = Math.max(...leaders.map((l) => line.lastIndexOf(l)))
+    // Only the current input or an open shortcut can introduce a leader.
+    // This keeps confirmed output inert even after moving the cursor or editing.
+    const lastLine = typed.slice(typed.lastIndexOf('\n') + 1)
+    const typedFrom = line.length - lastLine.length
+    const previousStart =
+      active?.range.getStartPosition() ??
+      (committed ? pendingAccept?.start : undefined)
+    const at = shortcutLeaderAt(
+      line,
+      leaders,
+      typedFrom,
+      previousStart?.lineNumber === lineNumber
+        ? previousStart.column - 1
+        : undefined,
+    )
     if (at < 0 || column - at > 50) return close()
     const matchedLeader = leaders.find((value) => line.startsWith(value, at))!
     const range = new monaco.Range(lineNumber, at + 1, lineNumber, column)
@@ -146,6 +168,8 @@ export function installSymbolInput(
     const adjacentShortcut = adjacent || (continuing?.adjacent ?? false)
     if (
       !adjacentShortcut &&
+      !continuing &&
+      (active || at > typedFrom) &&
       leaders.some((value) => line.slice(0, at).endsWith(value))
     )
       return close()
@@ -275,7 +299,10 @@ export function installSymbolInput(
       })
     }),
     editor.onDidChangeModelContent((event) => {
-      if (replacingAtLeader) return
+      if (insertingSymbol.has(editor)) {
+        pendingAccept = undefined
+        return close()
+      }
       const model = editor.getModel()
       if (
         !model ||
@@ -332,14 +359,8 @@ export function installSymbolInput(
               position,
             )
             close()
-            // The replacement itself can contain a leader, including a literal.
-            replacingAtLeader = true
-            try {
-              insertSymbol(editor, entry, range, suffix)
-            } finally {
-              replacingAtLeader = false
-            }
-            if (suffix) update('', autoClose, false, true)
+            insertSymbol(editor, entry, range, suffix)
+            if (suffix) update(suffix, autoClose, false, true)
             return
           }
         }

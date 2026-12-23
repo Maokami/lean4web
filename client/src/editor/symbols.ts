@@ -155,6 +155,16 @@ export function expansion(entry: SymbolEntry) {
   return shortcuts.get(entry.key)!
 }
 
+export function shortcutLeaderAt(
+  line: string,
+  leaders: readonly string[],
+  typedFrom: number,
+  continuingAt?: number,
+) {
+  const at = Math.max(-1, ...leaders.map((leader) => line.lastIndexOf(leader)))
+  return at >= typedFrom || at === continuingAt ? at : -1
+}
+
 export function replacementAtLeader(
   previous: string,
   typed: string,
