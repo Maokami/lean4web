@@ -1,0 +1,244 @@
+import { test, expect, type Page, type FrameLocator } from '@playwright/test'
+
+const origin = 'https://maokami.github.io'
+const token = '0123456789abcdef'.repeat(2)
+
+async function workbook(page: Page, baseURL: string, width = 1440) {
+  await page.context().grantPermissions(['local-network-access'], { origin })
+  await page.setViewportSize({ width, height: 800 })
+  const url =
+    baseURL +
+    '/?lang=ko&theme=dark&workbookParent=' +
+    encodeURIComponent(origin) +
+    '&workbookToken=' +
+    token +
+    '#project=Stable'
+  await page.route(origin + '/book', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<style>body{margin:0}iframe{border:0;width:100%;height:780px}</style>
+    <script>
+      window.messages=[]
+      addEventListener('message',e=>{
+        const d=e.data
+        if(e.origin!=='${baseURL}'||d.token!=='${token}'||d.workbook!==1)return
+        messages.push(d)
+        if(d.type==='ready') e.source.postMessage({...d,type:'init',source:'',operation:1,sequence:0},e.origin)
+        if(d.type==='draft') e.source.postMessage({...d,type:'ack'},e.origin)
+      })
+    </script><iframe src="${url}"></iframe>`,
+    }),
+  )
+  await page.goto(origin + '/book')
+  const frame = page.frameLocator('iframe')
+  await expect(frame.locator('.symbol-bar')).toBeVisible()
+  return frame
+}
+
+function chip(frame: FrameLocator, glyph: string) {
+  return frame.locator('.symbol-chips').getByText(glyph, { exact: true })
+}
+
+async function draft(page: Page, source: string) {
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const events = (window as any).messages
+        const last = events.at(-1)
+        return last?.type === 'draft' &&
+          events.some(
+            (e: any) => e.type === 'dirty' && e.sequence === last.sequence,
+          )
+          ? last.source
+          : null
+      }),
+    )
+    .toBe(source)
+}
+
+async function layout(frame: FrameLocator | Page) {
+  const bar = await frame.locator('.symbol-bar').boundingBox()
+  const code = await frame.locator('.codeview').boundingBox()
+  const info = await frame.locator('.infoview').boundingBox()
+  expect(
+    await frame.locator('body').evaluate((el) => el.scrollWidth <= innerWidth),
+  ).toBe(true)
+  expect(bar!.y + bar!.height).toBeLessThanOrEqual(code!.y + 1)
+  expect(code!.height).toBeGreaterThan(150)
+  expect(
+    code!.x + code!.width <= info!.x + 6 ||
+      code!.y + code!.height <= info!.y + 6,
+  ).toBe(true)
+}
+
+test('workbook wraps selections, positions empty pairs and sends undo drafts', async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await workbook(page, baseURL!)
+  await layout(frame)
+  await chip(frame, '→').click()
+  await draft(page, '→')
+  await page.keyboard.press('Control+z')
+  await draft(page, '')
+  for (const [source, pair] of [
+    ['e', '⟦⟧'],
+    ['a, b', '⟨⟩'],
+  ]) {
+    await page.keyboard.insertText(source)
+    await page.keyboard.press('Control+a')
+    await chip(frame, pair).click()
+    await draft(page, pair[0] + source + pair[1])
+    await page.keyboard.press('Control+z')
+    await draft(page, source)
+    await page.keyboard.press('Control+a')
+    await page.keyboard.press('Backspace')
+  }
+  await chip(frame, '⟦⟧').click()
+  await page.keyboard.type('x')
+  await draft(page, '⟦x⟧')
+})
+
+test('390px Korean workbook search, scrolling and plain editor', async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await workbook(page, baseURL!, 390)
+  await layout(frame)
+  await expect(frame.locator('.symbol-bar')).toHaveCSS('color-scheme', 'dark')
+  await expect(frame.locator('.symbol-guide')).not.toHaveCSS(
+    'background-color',
+    'rgba(0, 0, 0, 0)',
+  )
+  const chips = frame.locator('.symbol-chips')
+  expect(await chips.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(
+    true,
+  )
+  await frame.locator('.symbol-bar summary').click()
+  await expect(frame.locator('.symbol-guide')).toContainText('Nat -> Nat')
+  await frame.locator('.symbol-bar summary').click()
+  const search = frame.getByRole('searchbox')
+  await frame.locator('.symbol-toggle').click()
+  await expect(search).toBeHidden()
+  let source = ''
+  for (const [term, glyph] of [
+    ['모든', '∀'],
+    ['합성', '∘'],
+    ['의미', '⟦⟧'],
+    ['->', '→'],
+    ['forall', '∀'],
+  ]) {
+    await page.keyboard.press('Control+;')
+    await expect(search).toBeFocused()
+    await search.fill(term)
+    await search.press('Enter')
+    source += glyph
+    await draft(page, source)
+    await page.keyboard.press('Control+End')
+  }
+  await frame.getByText('Plain editor').click()
+  await expect(frame.locator('.cm-content')).toContainText(source)
+  await frame.getByText('Lean editor').click()
+  await layout(frame)
+  await frame.getByRole('combobox', { name: '분류' }).selectOption('2')
+  await page.keyboard.press('Control+;')
+  await search.press('Escape')
+  await page.keyboard.press('Control+a')
+  await chip(frame, '⟪⟫').click()
+  await draft(page, '⟪' + source + '⟫')
+})
+
+test('single replacement for Latin, won and Korean input, IME and cancellation', async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await workbook(page, baseURL!)
+  const menu = frame.locator('.symbol-suggestions')
+  await frame.locator('.view-lines').click()
+  for (const [input, key, expected] of [
+    ['\\to', 'Tab', '→'],
+    ['₩to', 'Enter', '→'],
+    ['\\ㅅㅐ', 'click', '→'],
+    ['₩ㄹㅐㄱ미ㅣ', 'Tab', '∀'],
+    ['\\forall', 'Enter', '∀'],
+    ['\\and', 'Space', '∧ '],
+    ['\\ㄷㅌㅑㄴㅅㄴ', 'Tab', '∃'],
+    ['\\ㅡㅁㅔㄴㅅㅐ', 'Enter', '↦'],
+    ['\\ㅣ므ㅠㅇㅁ', 'Tab', 'λ'],
+    ['\\무ㅇ', 'Tab', '∧'],
+    ['\\ㅐㄱ', 'Tab', '∨'],
+    ['\\ㅜㅐㅅ', 'Tab', '¬'],
+  ]) {
+    await page.keyboard.press('Control+a')
+    await page.keyboard.type(input)
+    const option = menu.getByRole('option').first()
+    await expect(option).toBeVisible()
+    await expect(option).toContainText(expected.trim())
+    if (key === 'click') await option.click()
+    else await page.keyboard.press(key)
+    await expect(menu).toBeHidden()
+    await draft(page, expected)
+  }
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('\\to')
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeHidden()
+  await draft(page, '\\to')
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('"\\to')
+  await expect(menu).toBeHidden()
+  await draft(page, '"\\to"')
+  await page.keyboard.press('Control+a')
+  // Step over the inner closing delimiter inserted by Monaco.
+  await page.keyboard.type('/- /- nested ')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.type(' ₩to ')
+  await expect(menu).toBeHidden()
+  await draft(page, '/- /- nested -/ ₩to -/')
+})
+
+test('Chromium composes Korean syllables without modifying the active composition', async ({
+  page,
+}) => {
+  await page.goto('/?lang=ko#project=Stable')
+  await page.locator('.view-lines').click()
+  await page.keyboard.type('₩')
+  const session = await page.context().newCDPSession(page)
+  for (const text of ['ㅅ', '새']) {
+    await session.send('Input.imeSetComposition', {
+      text,
+      selectionStart: 1,
+      selectionEnd: 1,
+    })
+    await expect(page.locator('.view-lines')).toContainText('₩' + text)
+  }
+  await expect(
+    page.locator('.symbol-suggestions button').first(),
+  ).toContainText('\\to')
+  await session.send('Input.insertText', { text: '새' })
+  await page.keyboard.press('Tab')
+  await expect(page.locator('.view-line').first()).toHaveText('→')
+})
+
+test('standalone English editor, light theme, Lean diagnostics and InfoView', async ({
+  page,
+}) => {
+  await page.goto('/?lang=en&theme=light#project=Stable')
+  await expect(page.locator('.symbol-bar')).toHaveCSS('color-scheme', 'light')
+  await expect(page.getByRole('searchbox', { name: 'Search' })).toBeVisible()
+  await layout(page)
+  await page.locator('.view-lines').click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('example (P : Prop) : P \\or \\not P := by ')
+  const info = page.frameLocator('.infoview iframe')
+  await expect(info.locator('body')).toContainText('⊢ P ∨ ¬P', {
+    timeout: 30000,
+  })
+  await page.keyboard.type('exact Classical.em P')
+  await expect(info.locator('body')).toContainText('No goals')
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('\\Omega = \\sum')
+  await expect(page.locator('.view-lines')).toContainText('Ω = ∑')
+  await expect(page.locator('.squiggly-error').first()).toBeVisible()
+})

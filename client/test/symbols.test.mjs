@@ -1,0 +1,70 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  searchSymbols,
+  qwerty,
+  candidates,
+  categories,
+  expansion,
+} from '../src/editor/symbols.ts'
+
+test('Dubeolsik decodes compatibility jamo, syllables and compound finals', () => {
+  for (const [input, key, glyph] of [
+    ['ㅅㅐ', 'to', '→'],
+    ['ㄹㅐㄱ미ㅣ', 'forall', '∀'],
+    ['ㄷㅌㅑㄴㅅㄴ', 'exists', '∃'],
+    ['ㅡㅁㅔㄴㅅㅐ', 'mapsto', '↦'],
+    ['ㅣ므ㅠㅇㅁ', 'lambda', 'λ'],
+    ['무ㅇ', 'and', '∧'],
+    ['ㅐㄱ', 'or', '∨'],
+    ['ㅜㅐㅅ', 'not', '¬'],
+    ['새', 'to', '→'],
+    ['랙미ㅣ', 'forall', '∀'],
+  ]) {
+    assert.equal(qwerty(input), key)
+    assert.equal(candidates(key)[0].glyph, glyph)
+  }
+  assert.equal(qwerty('값과'), 'rkqtrhk')
+})
+
+test('category entries use their Lean shortcut and preserve paired cursors', () => {
+  categories.forEach(([, , glyphs], i) => {
+    const entries = searchSymbols('', i)
+    assert.equal(entries.map((e) => e.glyph).join(' '), glyphs)
+    for (const entry of entries)
+      assert.equal(candidates(entry.key)[0].glyph, entry.glyph)
+  })
+  assert.equal(expansion(searchSymbols('의미')[0]), '⟦$CURSOR⟧')
+})
+
+test('meaning, shortcut, ASCII and case-sensitive searches', () => {
+  for (const [term, glyph] of Object.entries({
+    모든: '∀',
+    합성: '∘',
+    arrow: '→',
+    forall: '∀',
+    ' angle': '⟨⟩',
+    '\\llbracket': '⟦⟧',
+    '\\_1': '₁',
+    '\\Gamma': 'Γ',
+    '->': '→',
+    '=>': '⇒',
+    '<-': '←',
+    '<->': '↔',
+    '/\\': '∧',
+    '\\/': '∨',
+    '~': '¬',
+    '<=': '≤',
+    '>=': '≥',
+    '!=': '≠',
+    '[|': '⟦⟧',
+    '|]': '⟦⟧',
+    '<|': '⟨⟩',
+    '|>': '⟨⟩',
+    and: '∧',
+    or: '∨',
+    not: '¬',
+    lub: '⊔',
+  }))
+    assert.equal(searchSymbols(term)[0]?.glyph, glyph, term)
+})

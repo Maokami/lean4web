@@ -48,6 +48,20 @@ For an opt-in textbook workbook embed, build the client with
 example `https://maokami.github.io` without a path or trailing slash. An empty
 value disables the workbook bridge. Run its tests with `npm run test:workbook`.
 
+In Monaco, press Ctrl/⌘ + ; to search the Symbols bar. Use `?lang=ko` or `?lang=en`
+to override the browser language. The input guide also covers Korean keyboards.
+To exercise the palette, Korean composition, Lean diagnostics and workbook
+messages locally, prepare the Stable project and run the following commands.
+
+```sh
+npx playwright install chromium
+VITE_WORKBOOK_ORIGINS=https://maokami.github.io npm run build:client
+npm run test:symbols
+```
+
+Playwright serves the local build on port 4177 and supplies a simulated
+textbook page at the allowed origin.
+
 ## Credits
 
 Created by Alexander Bentkamp and Jon Eugster.

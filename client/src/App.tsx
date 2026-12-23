@@ -17,6 +17,7 @@ import * as Y from 'yjs'
 import { CollabStates } from './api/collab-types'
 import LeanLogo from './assets/logo.svg'
 import { codeAtom } from './editor/code-atoms'
+import { SymbolBar } from './editor/SymbolBar'
 import { connectWorkbook, workbookConnection } from './editor/workbook-bridge'
 import { NavButton } from './navigation/NavButton'
 import { Menu } from './navigation/Navigation'
@@ -247,7 +248,9 @@ export function App() {
         'editor.acceptSuggestionOnEnter': settings.acceptSuggestionOnEnter
           ? 'on'
           : 'off',
-        'lean4.input.eagerReplacementEnabled': true,
+        // SymbolBar owns replacement. Keep Lean's hover provider and
+        // dictionary, but never let two rewriters edit the same range.
+        'lean4.input.enabled': false,
         'lean4.infoview.showGoalNames': settings.showGoalNames,
         'lean4.infoview.emphasizeFirstGoal': true,
         'lean4.infoview.showExpectedType': settings.showExpectedType,
@@ -591,6 +594,13 @@ export function App() {
           />
         )}
       </nav>
+      {editor && !showPlain && (!workbook || workbookCode !== undefined) && (
+        <SymbolBar
+          editor={editor}
+          leader={settings.abbreviationCharacter}
+          theme={settings.theme}
+        />
+      )}
       <Split
         className={`editor ${dragging ? 'dragging' : ''}`}
         gutter={(_index, _direction) => {
