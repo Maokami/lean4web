@@ -1,6 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { inCode } from '../src/editor/symbol-context.ts'
+import {
+  endsInCharacterQuoteEscape,
+  inCode,
+} from '../src/editor/symbol-context.ts'
 import {
   searchSymbols,
   qwerty,
@@ -122,6 +125,67 @@ test('closed character literals protect delimiters and reject shortcuts inside',
   }
   assert.equal(inCode("('\"')", 2), false)
   assert.equal(inCode("'\n'", 1), true)
+})
+
+test('unfinished character prefixes only protect the current token', () => {
+  for (const body of [
+    '\\',
+    '\\\\',
+    '\\t',
+    '\\n',
+    "\\'",
+    '\\"',
+    '\\r',
+    '\\x',
+    '\\xA',
+    '\\xAf',
+    '\\u',
+    '\\u1',
+    '\\u12',
+    '\\u123',
+    '\\u123F',
+    '₩',
+    '$',
+    '𝒙',
+  ]) {
+    const source = "def c : Char := '" + body
+    const leader = source.indexOf("'") + 1
+    assert.equal(inCode(source), false, source)
+    for (let offset = leader; offset < source.length; offset++)
+      assert.equal(
+        inCode(source + ' ; #check Nat', offset, source.length),
+        false,
+        source,
+      )
+  }
+  for (const source of [
+    "let bad := ' ; def f : Nat \\to Nat",
+    "'\n#check Nat \\to Nat",
+    "';\\to",
+    "'\\to",
+    "'\\xG",
+    "'\\u12345",
+    "p'\\to q'",
+  ]) {
+    const leader = source.indexOf('\\')
+    assert.equal(inCode(source, leader, source.length), true, source)
+  }
+})
+
+test('only character quote escapes suppress Monaco quote pairing', () => {
+  const escape = '\'\\"'
+  assert.equal(endsInCharacterQuoteEscape(escape + '"', escape.length), true)
+  assert.equal(endsInCharacterQuoteEscape('"', 1), false)
+  for (const before of ['p', '-- ', '/- ', '"', 'r#"'])
+    assert.equal(
+      endsInCharacterQuoteEscape(
+        before + escape,
+        before.length + escape.length,
+      ),
+      false,
+      before,
+    )
+  assert.equal(endsInCharacterQuoteEscape('«' + escape + '»', 4), false)
 })
 
 test('identifier primes do not start character literals', () => {

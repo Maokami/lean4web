@@ -1,14 +1,23 @@
 // Scan only when a leader starts a shortcut. Comments can nest and both
 // comments and strings may span lines.
-export function inCode(source: string, offset = source.length) {
+// The offset is the leader's start. A partial character is checked through
+// the cursor so that a malformed token cannot hide a later shortcut.
+export function inCode(
+  source: string,
+  offset = source.length,
+  cursor = offset + 1,
+) {
   const before = source.slice(0, offset)
   let depth = 0
   let quoted = false
   let rawEnd: string | undefined
   const rawStart = /r(#*)"/y
   const escapedIdentifier = /«[^»\r\n]+»/y
+  const characterStart = /(?<![\p{L}\p{N}\p{M}_'])'/uy
   const characterLiteral =
-    /(?<![\p{L}\p{N}\p{M}_'])'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^'\\\r\n])'/uy
+    /(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^'\\\r\n])'/uy
+  const characterPrefix =
+    /^(?:\\(?:x[0-9a-f]{0,2}|u[0-9a-f]{0,4}|.)?|[^'\\\s])$/iu
   for (let i = 0; i < before.length; i++) {
     const pair = before.slice(i, i + 2)
     if (rawEnd !== undefined) {
@@ -34,11 +43,14 @@ export function inCode(source: string, offset = source.length) {
         escapedIdentifier.lastIndex = i
         if (escapedIdentifier.test(source)) i = escapedIdentifier.lastIndex - 1
       } else if (before[i] === "'") {
-        characterLiteral.lastIndex = i
+        characterStart.lastIndex = i
+        if (!characterStart.test(source)) continue
+        characterLiteral.lastIndex = i + 1
         if (characterLiteral.test(source)) {
           if (characterLiteral.lastIndex > offset) return false
           i = characterLiteral.lastIndex - 1
-        }
+        } else if (characterPrefix.test(source.slice(i + 1, cursor)))
+          return false
       } else if (before[i] === '"') quoted = true
       else if (
         before[i] === 'r' &&
@@ -54,4 +66,13 @@ export function inCode(source: string, offset = source.length) {
     }
   }
   return rawEnd === undefined && !quoted && !depth
+}
+
+export function endsInCharacterQuoteEscape(source: string, cursor: number) {
+  const opening = cursor - 3
+  return (
+    source.slice(opening, cursor) === '\'\\"' &&
+    inCode(source, opening) &&
+    !inCode(source, opening + 1, cursor)
+  )
 }

@@ -386,6 +386,96 @@ test('character literal escape does not open shortcut suggestions', async ({
   await expect(frame.locator('.symbol-suggestions')).toBeHidden()
 })
 
+for (const [leader, before, keys, literal, afterKeys, after] of [
+  ['\\', '', ['Backslash', 'Backslash'], "'\\\\'", ['Space'], ' '],
+  [
+    '\\',
+    'def c : Char := ',
+    ['Backslash', 'Backslash'],
+    "'\\\\'",
+    ['Enter'],
+    '\n',
+  ],
+  ['\\', '', ['Backslash', 't'], "'\\t'", [], ''],
+  ['\\', '', ['Backslash', 'n'], "'\\n'", [], ''],
+  ['\\', '', ['Backslash', 'Quote'], "'\\''", [], ''],
+  ['\\', '', ['Backslash', 'Shift+Quote'], "'\\\"'", [], ''],
+  ['\\', '', ['₩'], "'₩'", [], ''],
+  ['$', '', ['Shift+Digit4'], "'$'", [], ''],
+] as const) {
+  test(
+    'typing character literal ' + literal + (before ? ' after code' : ''),
+    async ({ page, baseURL }) => {
+      const frame = await workbook(page, baseURL!, 1440, leader, before)
+      await frame.locator('.view-lines').click()
+      await page.keyboard.press('Control+End')
+      await page.keyboard.press('Quote')
+      for (const key of keys) {
+        if (key === '₩') {
+          const cdp = await page.context().newCDPSession(page)
+          const won = { key, code: 'IntlBackslash' }
+          await cdp.send('Input.dispatchKeyEvent', {
+            ...won,
+            type: 'keyDown',
+            text: key,
+          })
+          await cdp.send('Input.dispatchKeyEvent', { ...won, type: 'keyUp' })
+          await cdp.detach()
+        } else await page.keyboard.press(key)
+        await expect.soft(frame.locator('.symbol-suggestions')).toBeHidden({
+          timeout: 500,
+        })
+      }
+      await page.keyboard.press('Quote')
+      await draft(page, before + literal)
+      if (afterKeys.length) {
+        for (const key of afterKeys) await page.keyboard.press(key)
+        await page.keyboard.press('Backslash')
+        await page.keyboard.press('t')
+        await page.keyboard.press('o')
+        await page.keyboard.press('Space')
+        await draft(page, before + literal + after + '→ ')
+      }
+    },
+  )
+}
+
+test('ordinary double quotes still pair and pasted quotes stay intact', async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await workbook(page, baseURL!)
+  await frame.locator('.view-lines').click()
+  await page.keyboard.press('Shift+Quote')
+  await page.keyboard.press('x')
+  await draft(page, '"x"')
+  await page.keyboard.press('Control+a')
+  await frame.locator('.codeview .monaco-editor').evaluate((editor) => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/plain', '""')
+    editor.ownerDocument.activeElement?.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData, bubbles: true }),
+    )
+  })
+  await page.keyboard.press('x')
+  await draft(page, '""x')
+})
+
+for (const [before, after] of [
+  ["p'", "q'"],
+  ["let bad := ' ; def f : Nat ", 'Nat'],
+]) {
+  test('typing a shortcut after ' + before, async ({ page, baseURL }) => {
+    const frame = await workbook(page, baseURL!, 1440, '\\', before)
+    await frame.locator('.view-lines').click()
+    await page.keyboard.press('Control+End')
+    for (const key of ['Backslash', 't', 'o', 'Space'])
+      await page.keyboard.press(key)
+    await page.keyboard.type(after)
+    await draft(page, before + '→ ' + after)
+  })
+}
+
 test('unselected Enter and terminating punctuation retain the base Lean results', async ({
   page,
   baseURL,
