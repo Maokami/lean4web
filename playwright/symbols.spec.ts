@@ -23,7 +23,7 @@ async function workbook(
     '#project=Stable'
   await page.route(origin + '/book', (route) =>
     route.fulfill({
-      contentType: 'text/html',
+      contentType: 'text/html; charset=utf-8',
       body: `<style>body{margin:0}iframe{border:0;width:100%;height:780px}</style>
     <script>
       window.messages=[]
@@ -340,6 +340,51 @@ for (const [hashes, opening, shortcut, closing] of [
     await draft(page, opening + shortcut + ' ' + closing)
   })
 }
+
+for (const [name, before, after] of [
+  ['escaped quote', 'def «a"b» := 1\n#check Nat ', ' Nat'],
+  ['escaped block comment', 'def «a/-b» := 1\n#check Nat ', ' Nat'],
+  ['escaped line comment', 'def «a--b» := 1\n#check Nat ', ' Nat'],
+  ['unfinished escaped identifier', '«\n#check Nat ', ' Nat'],
+  ['cursor in an escaped identifier', 'def «a" ', 'b» := 1'],
+  ['quoted character', "def q : Char := '\"'\n#check Nat ", ' Nat'],
+  ['prime parameters', "def f (p' q' : Nat) : p' = q' ", ' True := by trivial'],
+  [
+    'embedded prime and quoted character',
+    "def a'b' := '\"'\n#check Nat ",
+    ' Nat',
+  ],
+]) {
+  test('shortcut expands after ' + name, async ({ page, baseURL }) => {
+    const frame = await workbook(page, baseURL!, 1440, '\\', before + after)
+    await frame.locator('.view-lines').click()
+    await page.keyboard.press('Control+End')
+    for (const _ of after) await page.keyboard.press('ArrowLeft')
+    await page.keyboard.type('\\to')
+    await page.keyboard.press('Tab')
+    await draft(page, before + '→' + after)
+  })
+}
+
+test('character literal escape does not open shortcut suggestions', async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await workbook(
+    page,
+    baseURL!,
+    1440,
+    '\\',
+    "def q : Char := 'n'",
+  )
+  await frame.locator('.view-lines').click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('Backslash')
+  await draft(page, "def q : Char := '\\n'")
+  await expect(frame.locator('.symbol-suggestions')).toBeHidden()
+})
 
 test('unselected Enter and terminating punctuation retain the base Lean results', async ({
   page,

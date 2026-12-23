@@ -133,7 +133,8 @@ export function installSymbolInput(
     )
       return close()
     const { lineNumber, column } = selection.getPosition()
-    const line = model.getLineContent(lineNumber).slice(0, column - 1)
+    const fullLine = model.getLineContent(lineNumber)
+    const line = fullLine.slice(0, column - 1)
     const at = Math.max(...leaders.map((l) => line.lastIndexOf(l)))
     if (at < 0 || column - at > 50) return close()
     const matchedLeader = leaders.find((value) => line.startsWith(value, at))!
@@ -148,11 +149,13 @@ export function installSymbolInput(
       leaders.some((value) => line.slice(0, at).endsWith(value))
     )
       return close()
-    if (
-      !continuing &&
-      !inCode(model.getValueInRange(new monaco.Range(1, 1, lineNumber, at + 1)))
-    )
-      return close()
+    if (!continuing) {
+      const previousLines = model.getValueInRange(
+        new monaco.Range(1, 1, lineNumber, 1),
+      )
+      if (!inCode(previousLines + fullLine, previousLines.length + at))
+        return close()
+    }
     if (committed && pendingAccept?.start.equals(start)) {
       const { entry } = pendingAccept
       close()

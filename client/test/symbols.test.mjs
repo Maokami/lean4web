@@ -92,6 +92,49 @@ test('Lean raw strings close only with their matching quote and hashes', () => {
   assert.equal(inCode('-- r#"\n'), true)
 })
 
+test('escaped identifiers do not open comments or strings', () => {
+  for (const identifier of ['«a"b»', '«a/-b»', '«a--b»', "«a'b»"]) {
+    const source = 'def ' + identifier + ' := 1\n#check Nat \\to Nat'
+    assert.equal(inCode(source, source.indexOf('\\to')), true, source)
+    assert.equal(inCode(source, 7), true, source)
+  }
+  for (const source of ['«\n#check Nat \\to Nat', '«\r\n#check Nat \\to Nat »'])
+    assert.equal(inCode(source, source.indexOf('\\to')), true, source)
+  assert.equal(inCode('«a"\n»'), false)
+  assert.equal(inCode('«a"\r»'), false)
+})
+
+test('closed character literals protect delimiters and reject shortcuts inside', () => {
+  for (const literal of [
+    "'\"'",
+    "'\\''",
+    "'\\\\'",
+    "'\\x22'",
+    "'\\u0022'",
+    "'😀'",
+  ]) {
+    const source = 'def q : Char := ' + literal + '\n#check Nat \\to Nat'
+    assert.equal(inCode(source, source.indexOf('\\to')), true, source)
+    for (let offset = 1; offset < literal.length; offset++)
+      assert.equal(inCode(literal, offset), false, literal)
+    assert.equal(inCode(literal, literal.length), true, literal)
+  }
+  assert.equal(inCode("('\"')", 2), false)
+  assert.equal(inCode("'\n'", 1), true)
+})
+
+test('identifier primes do not start character literals', () => {
+  for (const source of [
+    "def f (p' q' : Nat) : p' = q' \\to True := by trivial",
+    "def a'b' := '\"'\n#check Nat \\to Nat",
+    "def x'' := '\"'\n#check Nat \\to Nat",
+  ])
+    assert.equal(inCode(source, source.indexOf('\\to')), true, source)
+  for (const identifier of ['p', "x'", 'a', 'α', '𝒙', 'h₁', 'x\u0301', '_'])
+    assert.equal(inCode(identifier + "'b'", identifier.length + 1), true)
+  assert.equal(inCode("p'\"'"), false)
+})
+
 test('a new leader terminates a complete shortcut and starts the next one', () => {
   for (const [leaders, shortcuts, expected] of [
     [['\\', '₩'], ['\\to', '\\alpha'], '→α'],
