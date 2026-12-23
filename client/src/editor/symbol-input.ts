@@ -1,6 +1,12 @@
 import * as monaco from 'monaco-editor'
 import { inCode } from './symbol-context'
-import { candidates, expansion, qwerty, type SymbolEntry } from './symbols'
+import {
+  candidates,
+  expansion,
+  qwerty,
+  replacementAtLeader,
+  type SymbolEntry,
+} from './symbols'
 
 type Editor = monaco.editor.IStandaloneCodeEditor
 
@@ -43,6 +49,7 @@ export function installSymbolInput(
   menu.setAttribute('role', 'listbox')
   menu.setAttribute('aria-label', ko ? '기호 후보' : 'Symbol suggestions')
   let composing = false
+  let replacingAtLeader = false
   let pendingAccept: { entry: SymbolEntry; start: monaco.Position } | undefined
   let active:
     | {
@@ -52,6 +59,7 @@ export function installSymbolInput(
         index: number
         navigated: boolean
         autoClose: string
+        adjacent: boolean
       }
     | undefined
   const widget: monaco.editor.IContentWidget = {
@@ -109,7 +117,12 @@ export function installSymbolInput(
     editor.layoutContentWidget(widget)
   }
   const leaders = leader === '\\' ? ['\\', '₩'] : [leader].filter(Boolean)
-  function update(typed: string, autoClose = '', committed = false) {
+  function update(
+    typed: string,
+    autoClose = '',
+    committed = false,
+    adjacent = false,
+  ) {
     const selection = editor.getSelection()
     const model = editor.getModel()
     if (
@@ -124,12 +137,19 @@ export function installSymbolInput(
     const at = Math.max(...leaders.map((l) => line.lastIndexOf(l)))
     if (at < 0 || column - at > 50) return close()
     const matchedLeader = leaders.find((value) => line.startsWith(value, at))!
-    if (leaders.some((value) => line.slice(0, at).endsWith(value)))
-      return close()
     const range = new monaco.Range(lineNumber, at + 1, lineNumber, column)
     const start = range.getStartPosition()
+    const continuing = active?.range.getStartPosition().equals(start)
+      ? active
+      : undefined
+    const adjacentShortcut = adjacent || (continuing?.adjacent ?? false)
     if (
-      !active?.range.getStartPosition().equals(start) &&
+      !adjacentShortcut &&
+      leaders.some((value) => line.slice(0, at).endsWith(value))
+    )
+      return close()
+    if (
+      !continuing &&
       !inCode(model.getValueInRange(new monaco.Range(1, 1, lineNumber, at + 1)))
     )
       return close()
@@ -184,10 +204,12 @@ export function installSymbolInput(
       index: 0,
       navigated: false,
       autoClose,
+      adjacent: adjacentShortcut,
     }
-    // Keep Lean's eager expansion for unambiguous non-palette shortcuts.
+    // Leave adjacent candidates active so Tab commits them even when unique.
     if (
       !composing &&
+      !active.adjacent &&
       entries.length === 1 &&
       entries[0].key === prefix &&
       entries[0].eager
@@ -250,6 +272,7 @@ export function installSymbolInput(
       })
     }),
     editor.onDidChangeModelContent((event) => {
+      if (replacingAtLeader) return
       const model = editor.getModel()
       if (
         !model ||
@@ -286,12 +309,38 @@ export function installSymbolInput(
           )
         )
           return close()
-        const previousClose = active?.range
+        const changeRange = monaco.Range.lift(change.range)
+        const previous = active?.range
           .getEndPosition()
-          .equals(monaco.Range.lift(change.range).getStartPosition())
-          ? active.autoClose
-          : ''
-        update(typed, insertedClose + previousClose)
+          .equals(changeRange.getStartPosition())
+          ? active
+          : undefined
+        const autoClose = insertedClose + (previous?.autoClose ?? '')
+        if (!composing && previous && changeRange.isEmpty()) {
+          const replacement = replacementAtLeader(
+            model.getValueInRange(previous.range),
+            typed,
+            leaders,
+          )
+          if (replacement) {
+            const { entry, suffix } = replacement
+            const range = monaco.Range.fromPositions(
+              previous.range.getStartPosition(),
+              position,
+            )
+            close()
+            // The replacement itself can contain a leader, including a literal.
+            replacingAtLeader = true
+            try {
+              insertSymbol(editor, entry, range, suffix)
+            } finally {
+              replacingAtLeader = false
+            }
+            if (suffix) update('', autoClose, false, true)
+            return
+          }
+        }
+        update(typed, autoClose)
       })
     }),
     editor.onDidBlurEditorText(close),

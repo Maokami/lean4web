@@ -154,3 +154,19 @@ export function candidates(prefix: string) {
 export function expansion(entry: SymbolEntry) {
   return shortcuts.get(entry.key)!
 }
+
+export function replacementAtLeader(
+  previous: string,
+  typed: string,
+  leaders: readonly string[],
+) {
+  if (!leaders.includes(typed)) return
+  const leader = leaders.find((value) => previous.startsWith(value))!
+  const prefix = qwerty(previous.slice(leader.length))
+  // The default leader also introduces Lean's literal backslash shortcut.
+  const literal = previous === '\\' && typed === '\\'
+  const key = literal ? typed : prefix
+  if (!key) return
+  const entry = candidates(key).find((value) => value.key === key)
+  if (entry) return { entry, suffix: literal ? '' : typed }
+}

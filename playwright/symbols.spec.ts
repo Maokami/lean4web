@@ -392,3 +392,90 @@ test('an explicit leader replaces the default backslash and won leaders', async 
     await draft(page, input + ' ')
   }
 })
+
+for (const [leader, input, key, expected] of [
+  ['\\', '\\to\\alpha', 'Tab', '→α'],
+  ['\\', '₩새₩alpha', 'Tab', '→α'],
+  ['\\', '\\langle\\alpha,\\beta\\rangle', 'Tab', '⟨α,β⟩'],
+  ['$', '$to$alpha', 'Tab', '→α'],
+  ['\\', '\\to₩alpha', 'Space', '→α '],
+  ['\\', '\\to\\won\\alpha', 'Tab', '→₩α'],
+  ['\\', '\\for\\alpha', 'Tab', '\\forα'],
+] as const) {
+  test('adjacent shortcuts ' + input, async ({ page, baseURL }) => {
+    const frame = await workbook(page, baseURL!, 1440, leader)
+    await frame.locator('.view-lines').click()
+    for (const char of input) {
+      if (char === '\\') await page.keyboard.press('Backslash')
+      else if (char === '$') await page.keyboard.press('Shift+Digit4')
+      else await page.keyboard.type(char)
+    }
+    await page.keyboard.press(key)
+    await draft(page, expected)
+  })
+}
+
+test('a second backslash expands the literal backslash shortcut', async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await workbook(page, baseURL!)
+  await frame.locator('.view-lines').click()
+  await page.keyboard.press('Backslash')
+  await draft(page, '\\')
+  await page.keyboard.press('Backslash')
+  await expect(frame.locator('.symbol-suggestions')).toBeHidden()
+  await expect(frame.locator('.view-line').first()).toHaveText('\\')
+  await page.keyboard.press('x')
+  await draft(page, '\\x')
+})
+
+test('committed Korean composition can precede an adjacent shortcut', async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await workbook(page, baseURL!)
+  await frame.locator('.view-lines').click()
+  await page.keyboard.type('₩')
+  const session = await page.context().newCDPSession(page)
+  await session.send('Input.imeSetComposition', {
+    text: '새',
+    selectionStart: 1,
+    selectionEnd: 1,
+  })
+  await expect(frame.locator('.view-line').first()).toHaveText('₩새')
+  await session.send('Input.insertText', { text: '새' })
+  await draft(page, '₩새')
+  await page.keyboard.press('Backslash')
+  await draft(page, '→\\')
+  await page.keyboard.type('alpha')
+  await page.keyboard.press('Tab')
+  await draft(page, '→α')
+})
+
+for (const [name, opening, closing] of [
+  ['string', '"', '"'],
+  ['raw string', 'r#"x" ', '"#'],
+  ['line comment', '-- ', ''],
+  ['block comment', '/- ', ' -/'],
+] as const) {
+  test(
+    'adjacent shortcuts stay literal in a ' + name,
+    async ({ page, baseURL }) => {
+      const frame = await workbook(
+        page,
+        baseURL!,
+        1440,
+        '\\',
+        opening + closing,
+      )
+      await frame.locator('.view-lines').click()
+      await page.keyboard.press('Control+End')
+      for (const _ of closing) await page.keyboard.press('ArrowLeft')
+      await page.keyboard.type('\\to\\alpha')
+      await expect(frame.locator('.symbol-suggestions')).toBeHidden()
+      await page.keyboard.press('Space')
+      await draft(page, opening + '\\to\\alpha ' + closing)
+    },
+  )
+}

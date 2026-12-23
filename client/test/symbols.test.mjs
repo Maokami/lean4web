@@ -7,6 +7,7 @@ import {
   candidates,
   categories,
   expansion,
+  replacementAtLeader,
 } from '../src/editor/symbols.ts'
 
 test('Dubeolsik decodes compatibility jamo, syllables and compound finals', () => {
@@ -89,4 +90,40 @@ test('Lean raw strings close only with their matching quote and hashes', () => {
   assert.equal(inCode('/- /- r#" -/ -/ '), true)
   assert.equal(inCode('-- r#" ₩to'), false)
   assert.equal(inCode('-- r#"\n'), true)
+})
+
+test('a new leader terminates a complete shortcut and starts the next one', () => {
+  for (const [leaders, shortcuts, expected] of [
+    [['\\', '₩'], ['\\to', '\\alpha'], '→α'],
+    [['\\', '₩'], ['₩새', '₩alpha'], '→α'],
+    [['\\', '₩'], ['\\langle', '\\alpha', ',', '\\beta', '\\rangle'], '⟨α,β⟩'],
+    [['$'], ['$to', '$alpha'], '→α'],
+  ]) {
+    const result = shortcuts.map((shortcut, index) => {
+      const leader = leaders.find((value) => shortcut.startsWith(value))
+      if (!leader) return shortcut
+      const next = shortcuts[index + 1]
+      const nextLeader = next && leaders.find((value) => next.startsWith(value))
+      if (nextLeader) {
+        const replacement = replacementAtLeader(shortcut, nextLeader, leaders)
+        assert.equal(replacement?.suffix, nextLeader)
+        return replacement?.entry.glyph
+      }
+      const key = qwerty(shortcut.slice(leader.length))
+      return candidates(key).find((entry) => entry.key === key)?.glyph
+    })
+    assert.equal(result.join(''), expected)
+  }
+})
+
+test('a leader boundary preserves incomplete shortcuts and the literal backslash', () => {
+  const leaders = ['\\', '₩']
+  assert.equal(replacementAtLeader('\\for', '\\', leaders), undefined)
+  assert.equal(replacementAtLeader('₩', '₩', leaders), undefined)
+  assert.equal(replacementAtLeader('\\to', '$', leaders), undefined)
+  assert.equal(replacementAtLeader('\\to', '\\alpha', leaders), undefined)
+  assert.equal(replacementAtLeader('$to', '\\', ['$']), undefined)
+  const literal = replacementAtLeader('\\', '\\', leaders)
+  assert.equal(literal?.entry.glyph, '\\')
+  assert.equal(literal?.suffix, '')
 })
